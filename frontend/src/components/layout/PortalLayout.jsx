@@ -12,7 +12,6 @@ import {
   LogOut,
   Mail,
   Menu,
-  Settings,
   UserRound,
   WalletCards,
   X,
@@ -60,7 +59,6 @@ export default function PortalLayout() {
     <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 pb-4" aria-label="Employee navigation">{links.map(([path, label, Icon]) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `group flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm transition duration-200 ${isActive ? 'bg-white font-semibold text-text-main shadow-[0_6px_14px_rgba(23,36,58,0.08),inset_3px_0_0_var(--color-primary)]' : 'font-medium text-text-muted hover:translate-x-0.5 hover:bg-white/80 hover:text-text-main'}`}><span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/55 text-text-muted transition group-hover:bg-primary-soft group-hover:text-primary"><Icon size={18} /></span><span className="truncate">{label}</span></NavLink>)}</nav>
     <div className="border-t border-[#d5dce6] bg-white/35 p-3">
       <NavLink to="/profile" onClick={() => setMobileOpen(false)} className={({ isActive }) => `mb-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${isActive ? 'bg-white font-semibold text-text-main shadow-sm' : 'font-medium text-text-muted hover:bg-white/80 hover:text-text-main'}`}><UserRound size={20} /><span>My Profile</span></NavLink>
-      <NavLink to="/settings" onClick={() => setMobileOpen(false)} className={({ isActive }) => `mb-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${isActive ? 'bg-white font-semibold text-text-main shadow-sm' : 'font-medium text-text-muted hover:bg-white/80 hover:text-text-main'}`}><Settings size={20} /><span>Settings</span></NavLink>
       <button type="button" onClick={() => setShowLogoutConfirm(true)} className="flex w-full items-center gap-3 rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50"><LogOut size={20} />Logout</button>
     </div>
   </div>

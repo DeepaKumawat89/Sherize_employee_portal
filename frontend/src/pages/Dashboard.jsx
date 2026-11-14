@@ -98,7 +98,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { collection, doc, limit, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
-import { ArrowRight, Banknote, BellRing, BriefcaseBusiness, CheckCircle2, Clock3, Coffee, LoaderCircle, Pause, Play, Save, ShieldCheck, TimerReset, UserRound } from 'lucide-react'
+import { ArrowRight, Banknote, BriefcaseBusiness, CheckCircle2, Clock3, Coffee, LoaderCircle, Pause, Play, Save, ShieldCheck, TimerReset, UserRound } from 'lucide-react'
 import { db } from '../services/firebase'
 import { useAuth } from '../context/AuthContext'
 import { usePlatform } from '../context/PlatformContext'
@@ -244,13 +244,6 @@ export default function Dashboard() {
         description="Track your day, assignments and earnings from one workspace."
         actions={<Link className={primaryButton} to="/tasks"><BriefcaseBusiness size={18} />Find tasks</Link>}
       />
-
-      {platform.announcement?.trim() && (
-        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-white p-4 text-sm text-indigo-900 shadow-sm">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-indigo-100 text-indigo-600"><BellRing size={18} /></span>
-          <p className="self-center leading-6">{platform.announcement}</p>
-        </div>
-      )}
 
       {sessionError && <div className="mb-6"><Alert onClose={() => setSessionError('')}>{sessionError}</Alert></div>}
 

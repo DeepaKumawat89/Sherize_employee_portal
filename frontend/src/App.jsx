@@ -16,11 +16,9 @@ import Kyc from './pages/Kyc'
 import BankDetails from './pages/BankDetails'
 import Inbox from './pages/Inbox'
 import Notifications from './pages/Notifications'
-import SettingsPage from './pages/Settings'
 import Help from './pages/Help'
 import Legal from './pages/Legal'
 import VerifyEmail from './pages/VerifyEmail'
-import { SecurityProvider } from './context/SecurityContext'
 
 function ProtectedArea() {
   const { user, profile, loading, restoreError } = useAuth()
@@ -62,7 +60,7 @@ function EmployeePortalRoutes() {
         <Route path="profile/bank" element={<BankDetails />} />
         <Route path="inbox" element={<Inbox />} />
         <Route path="notifications" element={<Notifications />} />
-        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings" element={<Navigate to="/profile" replace />} />
         <Route path="help" element={<Help />} />
         <Route path="privacy" element={<Legal type="privacy" />} />
         <Route path="terms" element={<Legal type="terms" />} />
@@ -76,11 +74,9 @@ function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <SecurityProvider>
-          <PlatformProvider>
-            <EmployeePortalRoutes />
-          </PlatformProvider>
-        </SecurityProvider>
+        <PlatformProvider>
+          <EmployeePortalRoutes />
+        </PlatformProvider>
       </AuthProvider>
     </BrowserRouter>
   )
