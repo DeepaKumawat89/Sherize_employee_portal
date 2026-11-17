@@ -21,19 +21,21 @@ import Legal from './pages/Legal'
 import VerifyEmail from './pages/VerifyEmail'
 
 function ProtectedArea() {
-  const { user, profile, loading, restoreError } = useAuth()
+  const { user, profile, loading, restoreError, registrationComplete } = useAuth()
   const location = useLocation()
   if (loading) return <SplashScreen />
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
   if (restoreError || !profile) return <Navigate to="/login" replace state={{ error: restoreError }} />
+  if (!registrationComplete) return <Navigate to="/verify-email" replace state={{ registration: true }} />
   if (profile.onboardingStatus === 'applicant') return <Navigate to="/jobs" replace />
   return <PortalLayout />
 }
 
 function PublicOnly({ children }) {
-  const { user, profile, loading } = useAuth()
+  const { user, profile, loading, registrationComplete } = useAuth()
   if (loading) return <SplashScreen />
   if (user && profile?.onboardingStatus === 'applicant') return <Navigate to="/jobs" replace />
+  if (user && profile && !registrationComplete) return <Navigate to="/verify-email" replace state={{ registration: true }} />
   if (user && profile) return <Navigate to="/" replace />
   return children
 }

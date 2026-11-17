@@ -76,7 +76,6 @@ export default function Kyc() {
   return (
     <>
       <PageHeader
-        eyebrow="Identity verification"
         title="KYC verification"
         description="Submit the same documents required by SherizeApp for employee work access."
         actions={<StatusPill status={status} />}

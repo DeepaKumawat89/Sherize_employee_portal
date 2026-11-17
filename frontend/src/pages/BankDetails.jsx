@@ -65,7 +65,7 @@ export default function BankDetails() {
 
   return (
     <>
-      <PageHeader eyebrow="Payout destination" title="Bank / UPI details" description="Add the payment destination used for employee withdrawal requests." />
+      <PageHeader title="Bank / UPI details" description="Add the payment destination used for employee withdrawal requests." />
 
       {error && <div className="mb-5 mx-auto max-w-3xl"><Alert onClose={() => setError('')}>{error}</Alert></div>}
 

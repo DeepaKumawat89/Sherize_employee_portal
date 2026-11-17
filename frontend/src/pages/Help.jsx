@@ -5,7 +5,7 @@ import { ChevronDown, CircleHelp, Clock3, ExternalLink, Headphones, LoaderCircle
 import { db, storage } from '../services/firebase'
 import { useAuth } from '../context/AuthContext'
 import { useCollection } from '../hooks/useFirestore'
-import { Alert, cardClass, inputClass, PageHeader, primaryButton } from '../components/ui'
+import { Alert, cardClass, inputClass, PageHeader, PopupSelect, primaryButton } from '../components/ui'
 import { errorMessage, imageFileError } from '../shared/utils/format'
 
 const fallbackFaqs = [
@@ -159,9 +159,7 @@ export default function Help() {
           <div className="mt-6 space-y-5">
             <label className="block">
               <span className={labelClass}>Issue type</span>
-              <select value={form.issueType} onChange={setField('issueType')} className={inputClass}>
-                {issueTypes.map((value) => <option key={value}>{value}</option>)}
-              </select>
+              <PopupSelect value={form.issueType} onChange={(issueType) => setForm((current) => ({ ...current, issueType }))} options={issueTypes} />
             </label>
 
             <label className="block">

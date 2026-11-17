@@ -45,7 +45,7 @@ const tabs = [
 ]
 
 export default function Login() {
-  const { loginWithEmail, loginWithEmployeeId, sendPhoneOtp, confirmPhoneOtp } = useAuth()
+  const { loginWithEmail, loginWithEmployeeId, sendPhoneOtp, confirmPhoneOtp, resetPhoneOtp } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [method, setMethod] = useState('employee')
@@ -66,6 +66,12 @@ export default function Login() {
   }, [resend])
 
   const switchMethod = (next) => {
+    if (method === 'mobile' && next !== 'mobile') {
+      resetPhoneOtp()
+      setOtpSent(false)
+      setOtp('')
+      setResend(0)
+    }
     setMethod(next)
     setError('')
   }
@@ -74,7 +80,7 @@ export default function Login() {
     event.preventDefault()
     setError('')
     if (method === 'employee' && !employeePattern.test(identifier.trim())) {
-      setError('Enter a valid Employee ID (for example, SHR-4450).')
+      setError('Enter a valid Employee ID (for example, SHR-9855).')
       return
     }
     if (method === 'email' && !/^\S+@\S+\.\S+$/.test(identifier.trim())) {
@@ -103,6 +109,10 @@ export default function Login() {
       setError('Enter a valid 10-digit Indian mobile number.')
       return
     }
+    // A resend starts a new Firebase confirmation session. Never leave the
+    // previous confirmation active if the new request fails.
+    setOtpSent(false)
+    setOtp('')
     setLoading(true)
     try {
       await sendPhoneOtp(`+91${phone}`)
@@ -124,8 +134,9 @@ export default function Login() {
     setLoading(true)
     setError('')
     try {
-      await confirmPhoneOtp(otp)
-      navigate('/verify-email', { replace: true })
+      const result = await confirmPhoneOtp(otp)
+      if (result.needsRegistration) navigate('/verify-email', { replace: true, state: { registration: true } })
+      else navigate('/', { replace: true })
     } catch (nextError) {
       setError(errorMessage(nextError, 'Incorrect or expired OTP.'))
     } finally {
@@ -318,7 +329,7 @@ export default function Login() {
                     inputMode="numeric"
                     maxLength={10}
                     value={phone}
-                    disabled={otpSent}
+                    disabled={otpSent || loading}
                     onChange={(event) => setPhone(event.target.value.replace(/\D/g, ''))}
                     className={`${field} pl-[6.25rem] pr-5`}
                     placeholder="9876543210"
@@ -359,16 +370,20 @@ export default function Login() {
 
               <button
                 type="button"
-                onClick={() => { switchMethod('employee'); setOtpSent(false); setOtp('') }}
+                disabled={loading}
+                onClick={() => { resetPhoneOtp(); switchMethod('employee') }}
                 className={`${secondaryBtn} w-full`}
               >
                 <ArrowLeft size={17} className="text-[#8B8580]" />
                 Back to Employee ID / Email login
               </button>
-              <div id="employee-recaptcha" />
             </form>
           )}
           </div>
+
+          {/* Keep Firebase's verifier target mounted while the OTP form changes
+              between send, resend, and code-entry states. */}
+          <div id="employee-recaptcha" />
 
           <div className="mt-auto flex flex-col items-center bg-white pt-5">
             <p className="flex items-center justify-center gap-2 text-center text-xs text-[#8B8580]">

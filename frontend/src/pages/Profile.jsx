@@ -56,7 +56,6 @@ export default function Profile() {
   return (
     <>
       <PageHeader
-        eyebrow="Employee identity"
         title="Profile"
         description="Review your employee information, verification and account preferences."
         actions={<Link to="/profile/edit" state={{ parent: PROFILE_PARENT }} className={primaryButton}><Edit3 size={18} />Edit profile</Link>}
