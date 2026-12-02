@@ -1,3 +1,14 @@
+// Static element, created once and reused on every render
+const progressKeyframes = (
+  <style>{`
+    @keyframes sherize-splash-progress {
+      0% { transform: translateX(-125%) scaleX(0.65); }
+      48% { transform: translateX(75%) scaleX(1.15); }
+      100% { transform: translateX(300%) scaleX(0.65); }
+    }
+  `}</style>
+)
+
 export default function SplashScreen() {
   return (
     <main
@@ -7,9 +18,12 @@ export default function SplashScreen() {
       aria-label="Loading Sherize Employee Portal"
     >
       <div className="flex w-full max-w-[420px] min-w-0 flex-col items-center">
+        {/* Logo is the first paint, so load it eagerly at high priority */}
         <img
           src="/logo.png"
           alt="Sherize"
+          fetchPriority="high"
+          decoding="async"
           className="h-[min(400px,82vw)] w-[min(400px,82vw)] object-contain"
         />
 
@@ -20,13 +34,7 @@ export default function SplashScreen() {
         <span className="sr-only">Restoring your employee session</span>
       </div>
 
-      <style>{`
-        @keyframes sherize-splash-progress {
-          0% { transform: translateX(-125%) scaleX(0.65); }
-          48% { transform: translateX(75%) scaleX(1.15); }
-          100% { transform: translateX(300%) scaleX(0.65); }
-        }
-      `}</style>
+      {progressKeyframes}
     </main>
   )
 }

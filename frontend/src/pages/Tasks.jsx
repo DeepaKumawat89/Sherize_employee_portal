@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, doc, getDoc, limit, query, where } from 'firebase/firestore'
 import { ArrowRight, BriefcaseBusiness, CheckCircle2, Clock3, IndianRupee, LoaderCircle, Search, ShieldAlert, Target, UsersRound } from 'lucide-react'
@@ -10,21 +10,27 @@ import { callExistingFunction } from '../services/employee'
 import { Alert, cardClass, EmptyState, inputClass, PageHeader, primaryButton, secondaryButton, StatusPill } from '../components/ui'
 import { dateValue, errorMessage, formatDateTime, isKycApproved, money, normalizeStatus } from '../shared/utils/format'
 
-const activeStatuses = ['active', 'in_progress', 'accepted', 'pending', 'assigned', 'pending_admin_review']
-const terminalStatuses = new Set(['completed', 'rejected', 'revoked', 'cancelled', 'out_of_tat', 'expired', 'approved'])
+const ACTIVE_STATUSES = ['active', 'in_progress', 'accepted', 'pending', 'assigned', 'pending_admin_review']
+const TERMINAL_STATUSES = new Set(['completed', 'rejected', 'revoked', 'cancelled', 'out_of_tat', 'expired', 'approved', 'out_of_tat_processing'])
 
-function assignmentIsActive(item) {
-  const status = normalizeStatus(item.status, 'active')
-  if (terminalStatuses.has(status) || status === 'out_of_tat_processing') return false
+const slotLimit = (item) => Number(item.totalSlots || item.maxSlots || 1)
+
+/** An assignment is active unless it is finished or past its TAT deadline. */
+function isAssignmentActive(item, now) {
+  if (TERMINAL_STATUSES.has(normalizeStatus(item.status, 'active'))) return false
   const deadline = dateValue(item.tatDeadline)
-  return !deadline || deadline > new Date()
+  return !deadline || deadline > now
 }
 
-function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
+const isMarketplaceOpen = (item) => item.distributionMode !== 'individual' && Number(item.acceptedCount || 0) < slotLimit(item)
+
+const matchesSearch = (item, term) => [item.taskCode, item.title, item.clientName].join(' ').toLowerCase().includes(term)
+
+const TaskCard = memo(function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
   const total = Number(item.totalLeads || item.totalVolume || 0)
   const completed = Number(item.leadsProcessed || item.completedLeads || 0)
   const payout = Number(item.payout || item.payoutPerUnit || 0)
-  const slots = Math.max(0, Number(item.totalSlots || item.maxSlots || 1) - Number(item.acceptedCount || 0))
+  const slots = Math.max(0, slotLimit(item) - Number(item.acceptedCount || 0))
   const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0
 
   return (
@@ -34,7 +40,7 @@ function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
       <div className="flex min-w-0 flex-1 flex-col p-4 min-[380px]:p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <span className="grid size-12 place-items-center rounded-2xl bg-indigo-50 text-indigo-600 transition group-hover:bg-indigo-600 group-hover:text-white">
-            <BriefcaseBusiness size={22} />
+            <BriefcaseBusiness size={22} aria-hidden="true" />
           </span>
           <StatusPill status={assigned ? item.status : 'available'} />
         </div>
@@ -47,12 +53,15 @@ function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
           {earningsEnabled && (
             <div className="rounded-2xl bg-emerald-50 p-3.5 ring-1 ring-inset ring-emerald-100">
               <dt className="text-xs font-semibold text-emerald-700/70">Payout</dt>
-              <dd className="mt-1 flex items-center gap-0.5 text-base font-black text-emerald-700"><IndianRupee size={15} />{money(payout).replace('₹', '')}</dd>
+              <dd className="mt-1 flex items-center gap-0.5 text-base font-black text-emerald-700"><IndianRupee size={15} aria-hidden="true" />{money(payout).replace('₹', '')}</dd>
             </div>
           )}
           <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-inset ring-slate-100">
-            <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-400"><Target size={12} />{assigned ? 'Progress' : 'Open slots'}</dt>
-            <dd className="mt-1 text-base font-black text-slate-900">{assigned ? `${completed}/${total || '—'}` : slots}<span className="ml-1 text-xs font-semibold text-slate-400">{assigned ? 'leads' : 'available'}</span></dd>
+            <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-400"><Target size={12} aria-hidden="true" />{assigned ? 'Progress' : 'Open slots'}</dt>
+            <dd className="mt-1 text-base font-black text-slate-900">
+              {assigned ? `${completed}/${total || '—'}` : slots}
+              <span className="ml-1 text-xs font-semibold text-slate-400">{assigned ? 'leads' : 'available'}</span>
+            </dd>
           </div>
         </dl>
 
@@ -68,21 +77,23 @@ function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
         <div className="mt-auto pt-5">
           {item.tatDeadline && (
             <p className="mb-4 flex min-w-0 items-start gap-2 break-words rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold leading-5 text-amber-800 ring-1 ring-inset ring-amber-100">
-              <Clock3 size={15} className="shrink-0" />TAT {formatDateTime(item.tatDeadline)}
+              <Clock3 size={15} className="shrink-0" aria-hidden="true" />TAT {formatDateTime(item.tatDeadline)}
             </p>
           )}
           <button type="button" onClick={() => onAction(item)} disabled={busy} className={`${assigned ? primaryButton : secondaryButton} w-full`}>
-            {busy
-              ? <LoaderCircle className="animate-spin" size={18} />
-              : assigned
-                ? <><CheckCircle2 size={18} />Open assignment<ArrowRight size={16} /></>
-                : <><UsersRound size={18} />Accept task</>}
+            {busy ? (
+              <LoaderCircle className="animate-spin" size={18} aria-hidden="true" />
+            ) : assigned ? (
+              <><CheckCircle2 size={18} aria-hidden="true" />Open assignment<ArrowRight size={16} aria-hidden="true" /></>
+            ) : (
+              <><UsersRound size={18} aria-hidden="true" />Accept task</>
+            )}
           </button>
         </div>
       </div>
     </article>
   )
-}
+})
 
 export default function Tasks() {
   const { user, profile } = useAuth()
@@ -93,44 +104,65 @@ export default function Tasks() {
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const assignedQuery = useMemo(() => query(collection(db, 'task_assignments'), where('userId', '==', user.uid), where('status', 'in', activeStatuses), limit(100)), [user.uid])
-  const marketplaceQuery = useMemo(() => query(collection(db, 'tasks'), where('status', '==', 'active'), where('remainingSlots', '>', 0), where('totalLeads', '>', 0), limit(50)), [])
+  const acceptingRef = useRef(new Set())
+
+  const uid = user.uid
+  const assignedQuery = useMemo(
+    () => query(collection(db, 'task_assignments'), where('userId', '==', uid), where('status', 'in', ACTIVE_STATUSES), limit(100)),
+    [uid],
+  )
+  const marketplaceQuery = useMemo(
+    () => query(collection(db, 'tasks'), where('status', '==', 'active'), where('remainingSlots', '>', 0), where('totalLeads', '>', 0), limit(50)),
+    [],
+  )
   const { data: assignments, loading: assignmentsLoading, error: assignmentsError } = useCollection(assignedQuery)
   const { data: marketplace, loading: marketplaceLoading, error: marketplaceError } = useCollection(marketplaceQuery)
 
-  const assignedSource = assignments.filter(assignmentIsActive)
-  const marketplaceSource = marketplace.filter((item) => item.distributionMode !== 'individual' && Number(item.acceptedCount || 0) < Number(item.totalSlots || item.maxSlots || 1))
-  const source = tab === 'assigned' ? assignedSource : marketplaceSource
-  const items = source.filter((item) => [item.taskCode, item.title, item.clientName].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-  const loading = tab === 'assigned' ? assignmentsLoading : marketplaceLoading
-  const queryError = tab === 'assigned' ? assignmentsError : marketplaceError
+  const isAssignedTab = tab === 'assigned'
+  const assignedSource = useMemo(() => {
+    const now = new Date()
+    return assignments.filter((item) => isAssignmentActive(item, now))
+  }, [assignments])
+  const marketplaceSource = useMemo(() => marketplace.filter(isMarketplaceOpen), [marketplace])
+  const items = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (isAssignedTab ? assignedSource : marketplaceSource).filter((item) => matchesSearch(item, term))
+  }, [isAssignedTab, assignedSource, marketplaceSource, search])
 
+  const loading = isAssignedTab ? assignmentsLoading : marketplaceLoading
+  const queryError = isAssignedTab ? assignmentsError : marketplaceError
   const tabs = [
     ['assigned', 'My assignments', assignedSource.length],
     ['marketplace', 'Marketplace', marketplaceSource.length],
   ]
 
-  const openAssignment = (assignment) => navigate(`/tasks/${assignment.id}`, { state: { assignment } })
-  const acceptTask = async (task) => {
+  const openAssignment = useCallback((assignment) => navigate(`/tasks/${assignment.id}`, { state: { assignment } }), [navigate])
+  const browseMarketplace = useCallback(() => setTab('marketplace'), [])
+
+  const acceptTask = useCallback(async (task) => {
     setError('')
     setNotice('')
     if (!isKycApproved(profile)) {
-      setError('You need approved KYC before accepting tasks. Complete verification to unlock work.')
-      return
+      return setError('You need approved KYC before accepting tasks. Complete verification to unlock work.')
     }
+    if (acceptingRef.current.has(task.id)) return
+
+    acceptingRef.current.add(task.id)
     setBusy(task.id)
     try {
-      const latestProfile = await getDoc(doc(db, 'users', user.uid))
+      // Re-check KYC on the server copy of the profile before accepting.
+      const latestProfile = await getDoc(doc(db, 'users', uid))
       if (!isKycApproved(latestProfile.data() || {})) throw new Error('Your KYC must be approved before you can accept tasks.')
       const result = await callExistingFunction('acceptMarketplaceTask', { taskId: task.id })
       setNotice(`Task accepted successfully. ${Number(result.data?.acceptedCount || 0)} slot(s) accepted.`)
       setTab('assigned')
-    } catch (nextError) {
-      setError(errorMessage(nextError, 'This task could not be accepted.'))
+    } catch (acceptError) {
+      setError(errorMessage(acceptError, 'This task could not be accepted.'))
     } finally {
+      acceptingRef.current.delete(task.id)
       setBusy('')
     }
-  }
+  }, [profile, uid])
 
   return (
     <>
@@ -138,7 +170,7 @@ export default function Tasks() {
         eyebrow="Employee operations"
         title="Tasks"
         description="Work on assigned campaigns or accept available marketplace tasks."
-        actions={<button type="button" onClick={() => navigate('/task-history')} className={secondaryButton}><Clock3 size={18} />Task history</button>}
+        actions={<button type="button" onClick={() => navigate('/task-history')} className={secondaryButton}><Clock3 size={18} aria-hidden="true" />Task history</button>}
       />
 
       <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
@@ -148,6 +180,7 @@ export default function Tasks() {
               key={value}
               type="button"
               onClick={() => setTab(value)}
+              aria-pressed={tab === value}
               className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2.5 text-xs font-bold transition min-[380px]:gap-2 min-[380px]:px-3 min-[380px]:text-sm ${tab === value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               {label}
@@ -156,7 +189,7 @@ export default function Tasks() {
           ))}
         </div>
         <label className="relative block w-full sm:max-w-xs">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} aria-hidden="true" />
           <input value={search} onChange={(event) => setSearch(event.target.value)} className={`${inputClass} pl-10`} placeholder="Search task or code" />
         </label>
       </div>
@@ -166,13 +199,13 @@ export default function Tasks() {
       {queryError && <div className="mb-5"><Alert>{errorMessage(queryError, 'Unable to load tasks.')}</Alert></div>}
 
       {loading ? (
-        <div className="grid min-h-64 place-items-center"><LoaderCircle className="animate-spin text-indigo-600" size={28} /></div>
+        <div className="grid min-h-64 place-items-center"><LoaderCircle className="animate-spin text-indigo-600" size={28} aria-label="Loading" /></div>
       ) : items.length === 0 ? (
         <EmptyState
-          icon={tab === 'assigned' ? BriefcaseBusiness : ShieldAlert}
-          title={tab === 'assigned' ? 'No active assignments' : 'No marketplace tasks'}
-          description={tab === 'assigned' ? 'Accept a marketplace task or wait for an assignment from your team leader.' : 'New opportunities will appear here when they are published.'}
-          action={tab === 'assigned' && <button className={primaryButton} onClick={() => setTab('marketplace')}>Browse marketplace</button>}
+          icon={isAssignedTab ? BriefcaseBusiness : ShieldAlert}
+          title={isAssignedTab ? 'No active assignments' : 'No marketplace tasks'}
+          description={isAssignedTab ? 'Accept a marketplace task or wait for an assignment from your team leader.' : 'New opportunities will appear here when they are published.'}
+          action={isAssignedTab && <button className={primaryButton} onClick={browseMarketplace}>Browse marketplace</button>}
         />
       ) : (
         <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
@@ -180,9 +213,9 @@ export default function Tasks() {
             <TaskCard
               key={item.id}
               item={item}
-              assigned={tab === 'assigned'}
+              assigned={isAssignedTab}
               busy={busy === item.id}
-              onAction={tab === 'assigned' ? openAssignment : acceptTask}
+              onAction={isAssignedTab ? openAssignment : acceptTask}
               earningsEnabled={platform.earningsSystemEnabled}
             />
           ))}
