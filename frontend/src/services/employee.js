@@ -162,7 +162,8 @@ export async function transitionWorkSession(uid, action) {
   let location = null
   if (action === 'start_day') {
     const coordinates = await getCurrentPosition()
-    location = { ...coordinates, ...(await reverseGeocodeCoordinates(coordinates)) }
+    const placeName = await reverseGeocodeCoordinates(coordinates)
+    location = { ...coordinates, placeName }
   }
 
   await runTransaction(db, async (transaction) => {
@@ -193,4 +194,40 @@ export async function transitionWorkSession(uid, action) {
       { merge: true },
     )
   })
+}
+
+export async function resolveAndStoreCheckInAddress(uid, date, coordinates) {
+  if (auth.currentUser?.uid !== uid) throw new Error(SESSION_EXPIRED)
+
+  const latitude = Number(coordinates?.latitude)
+  const longitude = Number(coordinates?.longitude)
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error('The saved check-in coordinates are invalid.')
+  }
+
+  const placeName = await reverseGeocodeCoordinates({ latitude, longitude })
+  const reference = doc(db, 'work_sessions', `${uid}_${date}`)
+
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(reference)
+    if (!snapshot.exists()) return
+
+    const events = Array.isArray(snapshot.data().events)
+      ? snapshot.data().events.map((event) => ({ ...event }))
+      : []
+    const checkInIndex = events.findIndex((event) => event.type === 'start_day')
+    if (checkInIndex < 0) return
+
+    const event = events[checkInIndex]
+    const location = event.location && typeof event.location === 'object' ? event.location : {}
+    if (typeof location.placeName === 'string' && location.placeName.trim()) return
+
+    events[checkInIndex] = {
+      ...event,
+      location: { ...location, latitude, longitude, placeName },
+    }
+    transaction.update(reference, { events, updatedAt: serverTimestamp() })
+  })
+
+  return placeName
 }

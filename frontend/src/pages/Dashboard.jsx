@@ -6,7 +6,7 @@ import { db } from '../services/firebase'
 import { useAuth } from '../context/AuthContext'
 import { usePlatform } from '../context/PlatformContext'
 import { useCollection, useDocument } from '../hooks/useFirestore'
-import { transitionWorkSession, todayKey } from '../services/employee'
+import { resolveAndStoreCheckInAddress, transitionWorkSession, todayKey } from '../services/employee'
 import { Alert, cardClass, inputClass, PageHeader, primaryButton, secondaryButton } from '../components/ui'
 import { errorMessage, isKycApproved, money, profileMissing } from '../shared/utils/format'
 
@@ -127,11 +127,11 @@ const StatCard = memo(function StatCard({ label, value, Icon, color }) {
   )
 })
 
-const CheckInLocation = memo(function CheckInLocation({ location }) {
+const CheckInLocation = memo(function CheckInLocation({ location, resolvedAddress, resolvingAddress }) {
   const hasCoordinates = Number.isFinite(location?.latitude) && Number.isFinite(location?.longitude)
-  const address = typeof location?.address === 'string' && location.address.trim()
-    ? location.address.trim()
-    : 'Address unavailable.'
+  const savedAddress = [location?.placeName, location?.address]
+    .find((value) => typeof value === 'string' && value.trim())
+  const address = savedAddress?.trim() || resolvedAddress || (resolvingAddress ? 'Finding address…' : 'Address unavailable.')
   const latitude = hasCoordinates ? encodeURIComponent(location.latitude) : ''
   const longitude = hasCoordinates ? encodeURIComponent(location.longitude) : ''
 
@@ -252,11 +252,36 @@ export default function Dashboard() {
   const [sessionError, setSessionError] = useState('')
   const [progressNote, setProgressNote] = useState('')
   const [progressPercent, setProgressPercent] = useState(0)
+  const [resolvedAddress, setResolvedAddress] = useState('')
+  const [addressLookupFailed, setAddressLookupFailed] = useState(false)
   const [, setTick] = useState(0)
 
   const status = session?.status || 'idle'
   const theme = STATUS_STYLES[status] || STATUS_STYLES.idle
   const checkInLocation = session?.events?.find((event) => event.type === 'start_day')?.location
+  const savedCheckInAddress = [checkInLocation?.placeName, checkInLocation?.address]
+    .find((value) => typeof value === 'string' && value.trim())
+  const hasCheckInCoordinates = Number.isFinite(checkInLocation?.latitude) && Number.isFinite(checkInLocation?.longitude)
+  const resolvingAddress = hasCheckInCoordinates && !savedCheckInAddress && !resolvedAddress && !addressLookupFailed
+
+  // Older sessions may contain GPS coordinates without a place name. Resolve once,
+  // show the result immediately, and persist it into the original start-day event.
+  useEffect(() => {
+    const latitude = checkInLocation?.latitude
+    const longitude = checkInLocation?.longitude
+    if (savedCheckInAddress || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return undefined
+
+    let active = true
+    resolveAndStoreCheckInAddress(uid, todayKey(), { latitude, longitude })
+      .then((placeName) => {
+        if (active) setResolvedAddress(placeName)
+      })
+      .catch(() => {
+        if (active) setAddressLookupFailed(true)
+      })
+
+    return () => { active = false }
+  }, [uid, checkInLocation?.latitude, checkInLocation?.longitude, savedCheckInAddress])
 
   // Sync the editable progress fields with the saved session
   useEffect(() => {
@@ -386,7 +411,11 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <CheckInLocation location={checkInLocation} />
+      <CheckInLocation
+        location={checkInLocation}
+        resolvedAddress={resolvedAddress}
+        resolvingAddress={resolvingAddress}
+      />
 
       {/* Checklist + wallet */}
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.2fr_.8fr]">
