@@ -23,11 +23,18 @@ const INVALID_CREDENTIAL_CODES = new Set(['auth/invalid-credential', 'auth/wrong
 const RECAPTCHA_FAILURE_CODES = new Set(['auth/invalid-app-credential', 'auth/captcha-check-failed', 'auth/app-not-authorized'])
 const OTP_EXPIRED_CODES = new Set(['auth/code-expired', 'auth/session-expired', 'auth/invalid-verification-id'])
 const UNREACHABLE_CODES = new Set(['functions/unavailable', 'functions/deadline-exceeded'])
+const SERVICE_ERROR_CODES = new Set(['functions/internal', 'functions/unknown', 'auth/internal-error'])
 
 const INVALID_EMPLOYEE_ID_MESSAGE = 'Enter a valid Employee ID (for example, SHR-9855).'
 const BAD_EMPLOYEE_CREDENTIALS_MESSAGE = 'Employee ID or password is incorrect.'
 const EMPLOYEES_ONLY_MESSAGE = 'This portal is available to employees only.'
 const PROFILE_UNAVAILABLE_MESSAGE = 'Your employee profile is unavailable. Contact support.'
+
+function createAuthError(message, code, cause) {
+  const err = new Error(message, cause ? { cause } : undefined)
+  if (code) err.code = code
+  return err
+}
 
 const sessionKeyFor = (uid) => `employee-login-session-v2:${uid}`
 const employeeNameOf = (profile) => String(profile.fullName || profile.name || '')
@@ -52,40 +59,71 @@ function isRegistrationComplete(profile, firebaseUser) {
 // Error mappers: turn Firebase errors into user-facing messages
 function toEmailLoginError(error) {
   const code = error?.code
-  const options = { cause: error }
-  if (INVALID_CREDENTIAL_CODES.has(code)) return new Error('Incorrect email or password.', options)
-  if (code === 'auth/invalid-email') return new Error('Enter a valid email address.', options)
-  if (code === 'auth/user-disabled') return new Error('This account has been disabled. Contact support.', options)
-  if (code === 'auth/network-request-failed') return new Error('No internet connection. Please try again.', options)
-  return new Error(errorMessage(error, 'Login failed. Please try again.'), options)
+  if (INVALID_CREDENTIAL_CODES.has(code)) return createAuthError('Incorrect email or password.', code, error)
+  if (code === 'auth/invalid-email') return createAuthError('Enter a valid email address.', code, error)
+  if (code === 'auth/user-disabled') return createAuthError('This account has been disabled. Contact support.', code, error)
+  if (code === 'auth/too-many-requests') return createAuthError('Too many login attempts. Try again later.', code, error)
+  if (code === 'auth/network-request-failed') return createAuthError('No internet connection. Please try again.', code, error)
+  if (SERVICE_ERROR_CODES.has(code) || code === 'auth/operation-not-allowed') {
+    return createAuthError('Unable to sign in right now. Please try again.', code, error)
+  }
+  return createAuthError(errorMessage(error, 'Login failed. Please try again.'), code, error)
 }
 
 function toEmployeeIdLoginError(error) {
   const code = error?.code
-  if (code === 'functions/invalid-argument') return new Error(INVALID_EMPLOYEE_ID_MESSAGE)
-  if (code === 'functions/failed-precondition') return new Error('Employee login is not configured. Contact support.')
-  if (code === 'functions/resource-exhausted') return new Error('Too many login attempts. Try again later.')
-  if (UNREACHABLE_CODES.has(code)) return new Error('Unable to reach Sherize. Check your internet and try again.')
-  if (code === 'functions/unauthenticated' || String(code || '').startsWith('auth/')) return new Error(BAD_EMPLOYEE_CREDENTIALS_MESSAGE)
-  if (/incorrect|invalid-credential|user-not-found/i.test(error?.message || '')) return new Error(BAD_EMPLOYEE_CREDENTIALS_MESSAGE)
+  if (code === 'functions/invalid-argument') return createAuthError(INVALID_EMPLOYEE_ID_MESSAGE, code, error)
+  if (code === 'functions/failed-precondition') return createAuthError('Employee login is not configured. Contact support.', code, error)
+  if (code === 'functions/resource-exhausted' || code === 'auth/too-many-requests') {
+    return createAuthError('Too many login attempts. Try again later.', code, error)
+  }
+  if (UNREACHABLE_CODES.has(code) || code === 'auth/network-request-failed') {
+    return createAuthError('Unable to reach Sherize. Check your internet and try again.', code, error)
+  }
+  if (SERVICE_ERROR_CODES.has(code)) {
+    return createAuthError('Employee login service is temporarily unavailable. Please try again.', code, error)
+  }
+  if (code === 'functions/unauthenticated' || String(code || '').startsWith('auth/')) {
+    return createAuthError(BAD_EMPLOYEE_CREDENTIALS_MESSAGE, code, error)
+  }
+  if (/incorrect|invalid-credential|user-not-found/i.test(error?.message || '')) {
+    return createAuthError(BAD_EMPLOYEE_CREDENTIALS_MESSAGE, code, error)
+  }
   return error
 }
 
 function toPhoneSendError(error) {
   const code = error?.code
   if (RECAPTCHA_FAILURE_CODES.has(code)) {
-    return new Error('Phone verification could not validate this website. Try again. If it continues, the website domain may need to be added to Firebase Authentication authorized domains.')
+    return createAuthError(
+      'Phone verification could not validate this website. Try again. If it continues, the website domain may need to be added to Firebase Authentication authorized domains.',
+      code,
+      error,
+    )
   }
-  if (code === 'auth/invalid-phone-number') return new Error('Enter a valid phone number with country code.')
-  if (code === 'auth/too-many-requests') return new Error('Too many OTP requests. Wait a few minutes and try again.')
-  if (code === 'auth/network-request-failed') return new Error('Network error. Check your connection and try again.')
-  if (code === 'auth/operation-not-allowed') return new Error('Phone sign-in is not enabled for this Firebase project.')
+  if (code === 'auth/invalid-phone-number') return createAuthError('Enter a valid 10-digit Indian mobile number.', code, error)
+  if (code === 'auth/too-many-requests' || code === 'auth/quota-exceeded') {
+    return createAuthError('Too many OTP requests. Wait a few minutes and try again.', code, error)
+  }
+  if (code === 'auth/network-request-failed') return createAuthError('Network error. Check your connection and try again.', code, error)
+  if (code === 'auth/operation-not-allowed') return createAuthError('Phone sign-in is not enabled for this Firebase project.', code, error)
+  if (SERVICE_ERROR_CODES.has(code)) return createAuthError('Could not send OTP right now. Please try again.', code, error)
   return error
 }
 
 function toOtpConfirmError(error) {
-  if (OTP_EXPIRED_CODES.has(error?.code)) return new Error('This OTP has expired. Request a new code and try again.')
-  if (error?.code === 'auth/invalid-verification-code') return new Error('Incorrect OTP. Enter the latest code from your SMS.')
+  const code = error?.code
+  if (OTP_EXPIRED_CODES.has(code)) return createAuthError('This OTP has expired. Request a new code and try again.', code, error)
+  if (code === 'auth/invalid-verification-code') return createAuthError('Incorrect OTP. Enter the latest code from your SMS.', code, error)
+  if (code === 'auth/too-many-requests' || code === 'functions/resource-exhausted') {
+    return createAuthError('Too many OTP attempts. Wait a few minutes and try again.', code, error)
+  }
+  if (code === 'auth/network-request-failed' || UNREACHABLE_CODES.has(code)) {
+    return createAuthError('Network error. Check your connection and try again.', code, error)
+  }
+  if (SERVICE_ERROR_CODES.has(code)) {
+    return createAuthError('Could not verify OTP right now. Please try again.', code, error)
+  }
   return error
 }
 
@@ -333,7 +371,7 @@ export function AuthProvider({ children }) {
   }, [clearPhoneRecaptcha])
 
   const confirmPhoneOtp = useCallback(async (otp) => {
-    if (!confirmationRef.current) throw new Error('OTP session expired. Request a new code.')
+    if (!confirmationRef.current) throw createAuthError('OTP session expired. Request a new code.', 'auth/session-expired')
     let credential
     try {
       credential = await confirmationRef.current.confirm(otp.trim())
@@ -344,17 +382,26 @@ export function AuthProvider({ children }) {
     confirmationRef.current = null
     clearPhoneRecaptcha()
 
+    try {
+      await callExistingFunction('ensureEmployeeId')
+    } catch (error) {
+      if (error?.code === 'functions/resource-exhausted') {
+        throw createAuthError('Too many attempts. Try again later.', error.code, error)
+      }
+      if (UNREACHABLE_CODES.has(error?.code)) {
+        throw createAuthError('Unable to reach Sherize. Check your internet and try again.', error.code, error)
+      }
+      throw createAuthError('Unable to complete mobile verification right now. Please try again.', error?.code, error)
+    }
     const userReference = doc(db, 'users', credential.user.uid)
     const existing = await getDoc(userReference)
     const existingData = existing.data()
-    const workerId = existingData?.workerId || `SHR-${Math.floor(1000 + Math.random() * 9000)}`
     await setDoc(userReference, {
       uid: credential.user.uid,
       phoneNumber: credential.user.phoneNumber || '',
       phoneVerified: true,
       phoneVerifiedAt: serverTimestamp(),
       role: existingData?.role || 'worker',
-      workerId,
       ...(!existing.exists() ? { createdAt: serverTimestamp() } : {}),
     }, { merge: true })
 

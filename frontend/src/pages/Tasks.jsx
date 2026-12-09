@@ -1,13 +1,14 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, doc, getDoc, limit, query, where } from 'firebase/firestore'
-import { ArrowRight, BriefcaseBusiness, CheckCircle2, Clock3, IndianRupee, LoaderCircle, Search, ShieldAlert, Target, UsersRound } from 'lucide-react'
+import { ArrowRight, BriefcaseBusiness, CheckCircle2, Clock3, IndianRupee, LoaderCircle, ShieldAlert, Target, UsersRound } from 'lucide-react'
 import { db } from '../services/firebase'
 import { useAuth } from '../context/AuthContext'
 import { usePlatform } from '../context/PlatformContext'
 import { useCollection } from '../hooks/useFirestore'
 import { callExistingFunction } from '../services/employee'
-import { Alert, cardClass, EmptyState, inputClass, PageHeader, primaryButton, secondaryButton, StatusPill } from '../components/ui'
+import { Alert, cardClass, EmptyState, primaryButton, secondaryButton, StatusPill } from '../components/ui'
+import TasksHeader from '../components/tasks/TasksHeader'
 import { dateValue, errorMessage, formatDateTime, isKycApproved, money, normalizeStatus } from '../shared/utils/format'
 
 const ACTIVE_STATUSES = ['active', 'in_progress', 'accepted', 'pending', 'assigned', 'pending_admin_review']
@@ -25,6 +26,17 @@ function isAssignmentActive(item, now) {
 const isMarketplaceOpen = (item) => item.distributionMode !== 'individual' && Number(item.acceptedCount || 0) < slotLimit(item)
 
 const matchesSearch = (item, term) => [item.taskCode, item.title, item.clientName].join(' ').toLowerCase().includes(term)
+
+let taskExecutionModulePromise = null
+function preloadTaskExecution() {
+  if (!taskExecutionModulePromise) {
+    taskExecutionModulePromise = import('./TaskExecution').catch((error) => {
+      taskExecutionModulePromise = null
+      throw error
+    })
+  }
+  return taskExecutionModulePromise
+}
 
 const TaskCard = memo(function TaskCard({ item, assigned = false, onAction, busy, earningsEnabled }) {
   const total = Number(item.totalLeads || item.totalVolume || 0)
@@ -82,7 +94,11 @@ const TaskCard = memo(function TaskCard({ item, assigned = false, onAction, busy
           )}
           <button type="button" onClick={() => onAction(item)} disabled={busy} className={`${assigned ? primaryButton : secondaryButton} w-full`}>
             {busy ? (
-              <LoaderCircle className="animate-spin" size={18} aria-hidden="true" />
+              assigned ? (
+                <><LoaderCircle className="animate-spin" size={18} aria-hidden="true" />Opening…</>
+              ) : (
+                <LoaderCircle className="animate-spin" size={18} aria-hidden="true" />
+              )
             ) : assigned ? (
               <><CheckCircle2 size={18} aria-hidden="true" />Open assignment<ArrowRight size={16} aria-hidden="true" /></>
             ) : (
@@ -101,10 +117,28 @@ export default function Tasks() {
   const navigate = useNavigate()
   const [tab, setTab] = useState('assigned')
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const acceptingRef = useRef(new Set())
+  const openingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    mountedRef.current = true
+    preloadTaskExecution().catch(() => {})
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const uid = user.uid
   const assignedQuery = useMemo(
@@ -125,18 +159,59 @@ export default function Tasks() {
   }, [assignments])
   const marketplaceSource = useMemo(() => marketplace.filter(isMarketplaceOpen), [marketplace])
   const items = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    return (isAssignedTab ? assignedSource : marketplaceSource).filter((item) => matchesSearch(item, term))
-  }, [isAssignedTab, assignedSource, marketplaceSource, search])
+    const term = debouncedSearch.trim().toLowerCase()
+    const source = isAssignedTab ? assignedSource : marketplaceSource
+    if (!term) return source
+    return source.filter((item) => matchesSearch(item, term))
+  }, [isAssignedTab, assignedSource, marketplaceSource, debouncedSearch])
 
   const loading = isAssignedTab ? assignmentsLoading : marketplaceLoading
   const queryError = isAssignedTab ? assignmentsError : marketplaceError
-  const tabs = [
-    ['assigned', 'My assignments', assignedSource.length],
-    ['marketplace', 'Marketplace', marketplaceSource.length],
-  ]
+  const openHistory = useCallback(() => navigate('/task-history'), [navigate])
 
-  const openAssignment = useCallback((assignment) => navigate(`/tasks/${assignment.id}`, { state: { assignment } }), [navigate])
+  const openAssignment = useCallback(async (assignment) => {
+    if (openingRef.current) return
+    setError('')
+    setNotice('')
+
+    if (!assignment?.id || !assignment?.taskId) {
+      setError('This assignment cannot be opened.')
+      return
+    }
+    if (!isAssignmentActive(assignment, new Date())) {
+      setError('This assignment is no longer active.')
+      return
+    }
+
+    openingRef.current = true
+    setBusy(assignment.id)
+    try {
+      const [, taskSnapshot, progressResponse] = await Promise.all([
+        preloadTaskExecution(),
+        getDoc(doc(db, 'tasks', assignment.taskId)),
+        callExistingFunction('getTaskAssignmentProgress', { assignmentId: assignment.id, claimLead: true }),
+      ])
+
+      if (!taskSnapshot.exists()) throw new Error('This task is no longer available.')
+      const progressData = progressResponse.data
+      if (progressData?.taskId && assignment.taskId && progressData.taskId !== assignment.taskId) {
+        throw new Error('This assignment belongs to a different task.')
+      }
+
+      if (!mountedRef.current) return
+      const taskData = { id: taskSnapshot.id, ...taskSnapshot.data() }
+      navigate(`/tasks/${assignment.id}`, {
+        state: { assignment, task: taskData, progress: progressData },
+      })
+    } catch (openError) {
+      if (mountedRef.current) {
+        setError(errorMessage(openError, 'Unable to open this assignment.'))
+      }
+    } finally {
+      openingRef.current = false
+      if (mountedRef.current) setBusy('')
+    }
+  }, [navigate])
   const browseMarketplace = useCallback(() => setTab('marketplace'), [])
 
   const acceptTask = useCallback(async (task) => {
@@ -166,61 +241,45 @@ export default function Tasks() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Employee operations"
-        title="Tasks"
-        description="Work on assigned campaigns or accept available marketplace tasks."
-        actions={<button type="button" onClick={() => navigate('/task-history')} className={secondaryButton}><Clock3 size={18} aria-hidden="true" />Task history</button>}
+      <TasksHeader
+        activeTab={tab}
+        onTabChange={setTab}
+        assignedCount={assignedSource.length}
+        marketplaceCount={marketplaceSource.length}
+        search={search}
+        onSearchChange={setSearch}
+        onHistoryClick={openHistory}
       />
-
-      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid w-full grid-cols-2 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto">
-          {tabs.map(([value, label, count]) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setTab(value)}
-              aria-pressed={tab === value}
-              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2.5 text-xs font-bold transition min-[380px]:gap-2 min-[380px]:px-3 min-[380px]:text-sm ${tab === value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              {label}
-              <span className={`grid min-w-6 place-items-center rounded-full px-1.5 py-0.5 text-xs font-black ${tab === value ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-200 text-slate-500'}`}>{count}</span>
-            </button>
-          ))}
-        </div>
-        <label className="relative block w-full sm:max-w-xs">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} aria-hidden="true" />
-          <input value={search} onChange={(event) => setSearch(event.target.value)} className={`${inputClass} pl-10`} placeholder="Search task or code" />
-        </label>
-      </div>
 
       {notice && <div className="mb-5"><Alert type="success" onClose={() => setNotice('')}>{notice}</Alert></div>}
       {error && <div className="mb-5"><Alert onClose={() => setError('')}>{error}</Alert></div>}
       {queryError && <div className="mb-5"><Alert>{errorMessage(queryError, 'Unable to load tasks.')}</Alert></div>}
 
-      {loading ? (
-        <div className="grid min-h-64 place-items-center"><LoaderCircle className="animate-spin text-indigo-600" size={28} aria-label="Loading" /></div>
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={isAssignedTab ? BriefcaseBusiness : ShieldAlert}
-          title={isAssignedTab ? 'No active assignments' : 'No marketplace tasks'}
-          description={isAssignedTab ? 'Accept a marketplace task or wait for an assignment from your team leader.' : 'New opportunities will appear here when they are published.'}
-          action={isAssignedTab && <button className={primaryButton} onClick={browseMarketplace}>Browse marketplace</button>}
-        />
-      ) : (
-        <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
-          {items.map((item) => (
-            <TaskCard
-              key={item.id}
-              item={item}
-              assigned={isAssignedTab}
-              busy={busy === item.id}
-              onAction={isAssignedTab ? openAssignment : acceptTask}
-              earningsEnabled={platform.earningsSystemEnabled}
-            />
-          ))}
-        </div>
-      )}
+      <div id="tasks-tabpanel" role="tabpanel" aria-labelledby={`tasks-tab-${tab}`}>
+        {loading ? (
+          <div className="grid min-h-64 place-items-center"><LoaderCircle className="animate-spin text-indigo-600" size={28} aria-label="Loading" /></div>
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={isAssignedTab ? BriefcaseBusiness : ShieldAlert}
+            title={isAssignedTab ? 'No active assignments' : 'No marketplace tasks'}
+            description={isAssignedTab ? 'Accept a marketplace task or wait for an assignment from your team leader.' : 'New opportunities will appear here when they are published.'}
+            action={isAssignedTab && <button className={primaryButton} onClick={browseMarketplace}>Browse marketplace</button>}
+          />
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
+            {items.map((item) => (
+              <TaskCard
+                key={item.id}
+                item={item}
+                assigned={isAssignedTab}
+                busy={busy === item.id}
+                onAction={isAssignedTab ? openAssignment : acceptTask}
+                earningsEnabled={platform.earningsSystemEnabled}
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </>
   )
 }

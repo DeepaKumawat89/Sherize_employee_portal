@@ -20,7 +20,7 @@ const FALLBACK_FAQS = [
 ]
 
 const CONTACTS = [
-  [Mail, 'Email support', 'info@sherize.in', 'mailto:info@sherize.in', 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white'],
+  [Mail, 'Email support', 'support@sherize.in', 'https://mail.google.com/mail/?view=cm&fs=1&to=support%40sherize.in', 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white'],
   [Phone, 'Call support', '+91 76720 73746', 'tel:+917672073746', 'bg-amber-50 text-amber-600 group-hover:bg-amber-500 group-hover:text-white'],
   [MessageCircle, 'WhatsApp', 'Chat with us', 'https://wa.me/917672073746', 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white'],
 ]
@@ -35,7 +35,7 @@ const ContactCard = memo(function ContactCard({ Icon, title, value, href, tone }
     <a
       href={href}
       target={href.startsWith('http') ? '_blank' : undefined}
-      rel="noreferrer"
+      rel={title === 'Email support' ? 'noopener noreferrer' : 'noreferrer'}
       className={`${cardClass} group flex min-w-0 items-center gap-3 p-4 min-[380px]:gap-4 min-[380px]:p-5 transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-lg hover:shadow-indigo-100/60`}
     >
       <span className={`grid size-12 shrink-0 place-items-center rounded-2xl transition ${tone}`}><Icon size={21} aria-hidden="true" /></span>

@@ -24,11 +24,7 @@ const DELETE_ACCOUNT_MAILTO = `mailto:info@sherize.in?subject=${encodeURICompone
 )}`
 
 function buildStats(profile, earningsEnabled) {
-  return [
-    ['Completed tasks', Number(profile.totalTasksCompleted || profile.completedTasks || 0)],
-    ['Rating', Number(profile.rating || 0).toFixed(1)],
-    ...(earningsEnabled ? [['Wallet balance', money(profile.walletBalance || profile.earnings)]] : []),
-  ]
+  return earningsEnabled ? [['Wallet balance', money(profile.walletBalance || profile.earnings)]] : []
 }
 
 function buildDetails(profile, location) {
@@ -136,14 +132,16 @@ export default function Profile() {
             </div>
           </div>
 
-          <dl className="relative mt-7 grid grid-cols-1 divide-y divide-indigo-100 rounded-2xl bg-white/70 ring-1 ring-indigo-100 min-[380px]:grid-cols-3 min-[380px]:divide-x min-[380px]:divide-y-0">
-            {stats.map(([label, value]) => (
-              <div key={label} className="px-4 py-4 text-center sm:px-6">
-                <dt className="text-xs font-semibold text-slate-500">{label}</dt>
-                <dd className="mt-1 break-words text-xl font-black sm:text-2xl">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          {stats.length > 0 && (
+            <dl className="relative mt-7 grid grid-cols-1 rounded-2xl bg-white/70 ring-1 ring-indigo-100">
+              {stats.map(([label, value]) => (
+                <div key={label} className="px-4 py-4 text-center sm:px-6">
+                  <dt className="text-xs font-semibold text-slate-500">{label}</dt>
+                  <dd className="mt-1 break-words text-xl font-black sm:text-2xl">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
 
         {missing.length > 0 && (

@@ -163,14 +163,24 @@ export default function TaskExecution() {
   const { assignmentId } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
-  const assignmentRef = useMemo(() => doc(db, 'task_assignments', assignmentId), [assignmentId])
-  const { data: liveAssignment, loading: assignmentLoading, error: assignmentError } = useDocument(assignmentRef)
-  const assignment = liveAssignment || location.state?.assignment
 
-  const [task, setTask] = useState(null)
-  const [progress, setProgress] = useState(null)
-  const [guidance, setGuidance] = useState([])
-  const [loading, setLoading] = useState(true)
+  const preloadedState = location.state?.assignment?.id === assignmentId ? location.state : null
+  const hasPreloadedTask = Boolean(preloadedState?.task && preloadedState?.progress)
+
+  const [subscribeLiveAssignment, setSubscribeLiveAssignment] = useState(() => !hasPreloadedTask)
+  const assignmentRef = useMemo(
+    () => (subscribeLiveAssignment ? doc(db, 'task_assignments', assignmentId) : null),
+    [assignmentId, subscribeLiveAssignment],
+  )
+  const { data: liveAssignment, loading: assignmentLoading, error: assignmentError } = useDocument(assignmentRef)
+  const assignment = liveAssignment || preloadedState?.assignment || null
+
+  const [task, setTask] = useState(() => preloadedState?.task || null)
+  const [progress, setProgress] = useState(() => preloadedState?.progress || null)
+  const [guidance, setGuidance] = useState(() => (
+    preloadedState?.task ? buildGuidance(preloadedState.task, preloadedState.assignment) : []
+  ))
+  const [loading, setLoading] = useState(() => !hasPreloadedTask)
   const [error, setError] = useState('')
   const [outcome, setOutcome] = useState('')
   const [notes, setNotes] = useState('')
@@ -183,6 +193,8 @@ export default function TaskExecution() {
   const unsubscribeRef = useRef(null)
   const callEndedRef = useRef(false)
   const fetchingRef = useRef(false)
+  const prevAssignmentIdRef = useRef(assignmentId)
+  const initializedKeyRef = useRef(hasPreloadedTask ? `${assignmentId}:${preloadedState.assignment.taskId}` : '')
 
   const lead = progress?.lead
   const deadline = useMemo(() => (progress?.tatDeadline ? new Date(Number(progress.tatDeadline)) : null), [progress?.tatDeadline])
@@ -198,38 +210,95 @@ export default function TaskExecution() {
     timerRef.current = window.setInterval(() => setCall((current) => ({ ...current, seconds: current.seconds + 1 })), 1000)
   }, [stopTimer])
 
+  const applyProgress = useCallback((progressData, expectedTaskId) => {
+    if (progressData?.taskId && expectedTaskId && progressData.taskId !== expectedTaskId) {
+      throw new Error('This assignment belongs to a different task.')
+    }
+    setProgress(progressData)
+    setOutcome('')
+    setNotes('')
+    setRequeueAt('')
+    setSubmitted(false)
+    setCall(INITIAL_CALL)
+  }, [])
+
   const fetchProgress = useCallback(async () => {
     stopListening()
     stopTimer()
     callEndedRef.current = false
     // claimLead reserves the next lead for this employee.
     const response = await callExistingFunction('getTaskAssignmentProgress', { assignmentId, claimLead: true })
-    if (response.data?.taskId && assignment?.taskId && response.data.taskId !== assignment.taskId) {
-      throw new Error('This assignment belongs to a different task.')
-    }
-    setProgress(response.data)
-    setOutcome('')
-    setNotes('')
-    setRequeueAt('')
-    setSubmitted(false)
-    setCall(INITIAL_CALL)
-  }, [assignment?.taskId, assignmentId, stopListening, stopTimer])
+    applyProgress(response.data, assignment?.taskId)
+  }, [applyProgress, assignment?.taskId, assignmentId, stopListening, stopTimer])
 
   useEffect(() => {
+    if (prevAssignmentIdRef.current === assignmentId) return
+    prevAssignmentIdRef.current = assignmentId
+    stopListening()
+    stopTimer()
+    callEndedRef.current = false
+    setError('')
+
+    if (preloadedState?.task && preloadedState?.progress) {
+      initializedKeyRef.current = `${assignmentId}:${preloadedState.assignment.taskId}`
+      setTask(preloadedState.task)
+      setProgress(preloadedState.progress)
+      setGuidance(buildGuidance(preloadedState.task, preloadedState.assignment))
+      setOutcome('')
+      setNotes('')
+      setRequeueAt('')
+      setSubmitted(false)
+      setCall(INITIAL_CALL)
+      setLoading(false)
+      setSubscribeLiveAssignment(false)
+    } else {
+      initializedKeyRef.current = ''
+      setTask(null)
+      setProgress(null)
+      setGuidance([])
+      setLoading(true)
+      setSubscribeLiveAssignment(true)
+    }
+  }, [assignmentId, preloadedState, stopListening, stopTimer])
+
+  // Defer live assignment listener until after initial render when opened with preloaded data.
+  useEffect(() => {
+    if (subscribeLiveAssignment) return undefined
+    const timer = window.setTimeout(() => setSubscribeLiveAssignment(true), 0)
+    return () => window.clearTimeout(timer)
+  }, [subscribeLiveAssignment])
+
+  // Refresh guidance locally if the live assignment script updates after opening.
+  useEffect(() => {
+    if (task && assignment) {
+      setGuidance(buildGuidance(task, assignment))
+    }
+  }, [task, assignment])
+
+  useEffect(() => {
+    if (!assignment?.taskId) return undefined
+    const initKey = `${assignmentId}:${assignment.taskId}`
+    if (initializedKeyRef.current === initKey) return undefined
+
     let active = true
     async function initialize() {
-      if (!assignment?.taskId) return
       setLoading(true)
       setError('')
+      stopListening()
+      stopTimer()
+      callEndedRef.current = false
       try {
-        const taskSnapshot = await getDoc(doc(db, 'tasks', assignment.taskId))
+        const [taskSnapshot, progressResponse] = await Promise.all([
+          getDoc(doc(db, 'tasks', assignment.taskId)),
+          callExistingFunction('getTaskAssignmentProgress', { assignmentId, claimLead: true }),
+        ])
         if (!taskSnapshot.exists()) throw new Error('This task is no longer available.')
         const taskData = { id: taskSnapshot.id, ...taskSnapshot.data() }
-        if (active) {
-          setTask(taskData)
-          setGuidance(buildGuidance(taskData, assignment))
-          await fetchProgress()
-        }
+        if (!active) return
+        applyProgress(progressResponse.data, assignment.taskId)
+        initializedKeyRef.current = initKey
+        setTask(taskData)
+        setGuidance(buildGuidance(taskData, assignment))
       } catch (initError) {
         if (active) setError(errorMessage(initError, 'Unable to open this assignment.'))
       } finally {
@@ -238,7 +307,7 @@ export default function TaskExecution() {
     }
     initialize()
     return () => { active = false }
-  }, [assignment?.taskId, assignment?.script, assignmentId, fetchProgress])
+  }, [applyProgress, assignment, assignmentId, stopListening, stopTimer])
 
   useEffect(() => () => {
     stopTimer()
@@ -353,7 +422,7 @@ export default function TaskExecution() {
     }
   }
 
-  if (assignmentLoading || loading) {
+  if ((!assignment && assignmentLoading) || loading) {
     return <div className="grid min-h-96 place-items-center"><LoaderCircle className="animate-spin text-indigo-600" size={30} aria-label="Loading" /></div>
   }
   if (assignmentError || !assignment) return <Alert>{errorMessage(assignmentError, 'Assignment not found.')}</Alert>
