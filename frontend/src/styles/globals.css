@@ -98,3 +98,14 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(15 23 42 / 0.6);
+  backdrop-filter: blur(4px);
+}
