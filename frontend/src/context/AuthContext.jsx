@@ -382,17 +382,6 @@ export function AuthProvider({ children }) {
     confirmationRef.current = null
     clearPhoneRecaptcha()
 
-    try {
-      await callExistingFunction('ensureEmployeeId')
-    } catch (error) {
-      if (error?.code === 'functions/resource-exhausted') {
-        throw createAuthError('Too many attempts. Try again later.', error.code, error)
-      }
-      if (UNREACHABLE_CODES.has(error?.code)) {
-        throw createAuthError('Unable to reach Sherize. Check your internet and try again.', error.code, error)
-      }
-      throw createAuthError('Unable to complete mobile verification right now. Please try again.', error?.code, error)
-    }
     const userReference = doc(db, 'users', credential.user.uid)
     const existing = await getDoc(userReference)
     const existingData = existing.data()
