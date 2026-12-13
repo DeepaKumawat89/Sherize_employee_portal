@@ -12,7 +12,6 @@ import {
   LockKeyhole,
   Mail,
   Phone,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -38,35 +37,9 @@ const isValidEmployeeId = (value) =>
   EMPLOYEE_ID_NORMALIZED_REGEX.test(value.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
 
 const EMPTY_ERRORS = {
-  employee: { identifier: '', password: '', banner: '', retryable: false },
-  email: { identifier: '', password: '', banner: '', retryable: false },
-  mobile: { phone: '', otp: '', banner: '', retryable: false },
-}
-
-const LOGIN_GEO_ERRORS = {
-  1: 'Location permission is required to sign in. Allow location access in your browser and try again.',
-  2: 'Your current location is unavailable. Check your device location services and try again.',
-  3: 'The location request timed out. Enable device location services and try again.',
-}
-
-function requestLoginLocation() {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return Promise.reject(new Error('This browser does not support location access. Use a supported browser to sign in.'))
-  }
-
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        if (![coords?.latitude, coords?.longitude].every(Number.isFinite)) {
-          reject(new Error('Your device returned an invalid location. Check location services and try again.'))
-          return
-        }
-        resolve({ latitude: coords.latitude, longitude: coords.longitude })
-      },
-      (error) => reject(new Error(LOGIN_GEO_ERRORS[error?.code] || 'Could not get your current location. Check your browser settings and try again.')),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    )
-  })
+  employee: { identifier: '', password: '', banner: '' },
+  email: { identifier: '', password: '', banner: '' },
+  mobile: { phone: '', otp: '', banner: '' },
 }
 
 // Palette: Sherize orange theme (bg #FFF8F4, panel #FFF0E8, primary #F26A21, hover #D95716, heading #17243A, muted #66758D, border #F3DFD3, input #FFF8F4)
@@ -98,24 +71,13 @@ const Divider = memo(function Divider({ label = 'or' }) {
   )
 })
 
-const InlineError = memo(function InlineError({ message, onDismiss, onRetry, retryDisabled }) {
+const InlineError = memo(function InlineError({ message, onDismiss }) {
   if (!message) return null
   return (
     <div role="alert" className="flex items-start gap-2 rounded-xl border border-[#E5C9C2] bg-[#FBF1EE] px-3 py-2 text-xs text-[#8A3B2E]">
       <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
       <div className="flex-1 leading-5">
         <p>{message}</p>
-        {onRetry && (
-          <button
-            type="button"
-            disabled={retryDisabled}
-            onClick={onRetry}
-            className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#8A3B2E]/25 bg-white px-3 py-1 text-[11px] font-semibold text-[#8A3B2E] transition hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-            Retry
-          </button>
-        )}
       </div>
       <button type="button" onClick={onDismiss} aria-label="Dismiss" className="rounded p-0.5 hover:bg-[#8A3B2E]/10">
         <X size={14} aria-hidden="true" />
@@ -226,7 +188,6 @@ export default function Login() {
   const [resend, setResend] = useState(0)
 
   const submittingRef = useRef(false)
-  const transientLocationRef = useRef(null)
   const employeeIdRef = useRef(null)
   const emailRef = useRef(null)
   const employeePasswordRef = useRef(null)
@@ -241,17 +202,17 @@ export default function Login() {
   const dismissError = useCallback(() => {
     setErrors((prev) => ({
       ...prev,
-      [method]: { ...prev[method], banner: '', retryable: false },
+      [method]: { ...prev[method], banner: '' },
     }))
   }, [method])
 
   const clearFieldError = useCallback((targetMethod, fieldName) => {
     setErrors((prev) => {
       const target = prev[targetMethod]
-      if (!target[fieldName] && !target.banner && !target.retryable) return prev
+      if (!target[fieldName] && !target.banner) return prev
       return {
         ...prev,
-        [targetMethod]: { ...target, [fieldName]: '', banner: '', retryable: false },
+        [targetMethod]: { ...target, [fieldName]: '', banner: '' },
       }
     })
   }, [])
@@ -266,7 +227,6 @@ export default function Login() {
     if (submittingRef.current || loading) return
     if (method === 'mobile' && next !== 'mobile') {
       resetPhoneOtp()
-      transientLocationRef.current = null
       setOtpSent(false)
       setOtp('')
       setResend(0)
@@ -301,7 +261,7 @@ export default function Login() {
     if (identifierError || passwordError) {
       setErrors((prev) => ({
         ...prev,
-        [activeMethod]: { identifier: identifierError, password: passwordError, banner: '', retryable: false },
+        [activeMethod]: { identifier: identifierError, password: passwordError, banner: '' },
       }))
       if (identifierError) {
         ;(isEmployee ? employeeIdRef : emailRef).current?.focus()
@@ -318,21 +278,6 @@ export default function Login() {
     submittingRef.current = true
     setLoading(true)
     try {
-      try {
-        transientLocationRef.current = await requestLoginLocation()
-      } catch (locationError) {
-        transientLocationRef.current = null
-        setErrors((prev) => ({
-          ...prev,
-          [activeMethod]: {
-            ...prev[activeMethod],
-            banner: errorMessage(locationError, 'Location permission is required to sign in.'),
-            retryable: true,
-          },
-        }))
-        return
-      }
-
       if (isEmployee) await loginWithEmployeeId(employeeId, employeePassword)
       else await loginWithEmail(email, emailPassword)
       navigate('/', { replace: true })
@@ -342,7 +287,6 @@ export default function Login() {
         [activeMethod]: {
           ...prev[activeMethod],
           banner: errorMessage(loginError, 'Login failed. Please try again.'),
-          retryable: false,
         },
       }))
     } finally {
@@ -364,7 +308,7 @@ export default function Login() {
     if (phoneError) {
       setErrors((prev) => ({
         ...prev,
-        mobile: { phone: phoneError, otp: '', banner: '', retryable: false },
+        mobile: { phone: phoneError, otp: '', banner: '' },
       }))
       phoneRef.current?.focus()
       return
@@ -377,21 +321,6 @@ export default function Login() {
     submittingRef.current = true
     setLoading(true)
     try {
-      try {
-        transientLocationRef.current = await requestLoginLocation()
-      } catch (locationError) {
-        transientLocationRef.current = null
-        setErrors((prev) => ({
-          ...prev,
-          mobile: {
-            ...prev.mobile,
-            banner: errorMessage(locationError, 'Location permission is required to send OTP.'),
-            retryable: true,
-          },
-        }))
-        return
-      }
-
       // A resend starts a new Firebase confirmation session. Never leave the
       // previous confirmation active if the new request fails.
       setOtpSent(false)
@@ -405,13 +334,13 @@ export default function Login() {
       if (code === 'auth/invalid-phone-number') {
         setErrors((prev) => ({
           ...prev,
-          mobile: { phone: message, otp: '', banner: '', retryable: false },
+          mobile: { phone: message, otp: '', banner: '' },
         }))
         phoneRef.current?.focus()
       } else {
         setErrors((prev) => ({
           ...prev,
-          mobile: { ...prev.mobile, banner: message, retryable: false },
+          mobile: { ...prev.mobile, banner: message },
         }))
       }
     } finally {
@@ -433,7 +362,7 @@ export default function Login() {
     if (otpError) {
       setErrors((prev) => ({
         ...prev,
-        mobile: { ...prev.mobile, otp: otpError, banner: '', retryable: false },
+        mobile: { ...prev.mobile, otp: otpError, banner: '' },
       }))
       otpRef.current?.focus()
       return
@@ -441,43 +370,32 @@ export default function Login() {
 
     setErrors((prev) => ({
       ...prev,
-      mobile: { ...prev.mobile, otp: '', banner: '', retryable: false },
+      mobile: { ...prev.mobile, otp: '', banner: '' },
     }))
     submittingRef.current = true
     setLoading(true)
     try {
-      if (!transientLocationRef.current) {
-        try {
-          transientLocationRef.current = await requestLoginLocation()
-        } catch (locationError) {
-          setErrors((prev) => ({
-            ...prev,
-            mobile: {
-              ...prev.mobile,
-              banner: errorMessage(locationError, 'Location permission is required to verify OTP.'),
-              retryable: true,
-            },
-          }))
-          return
-        }
-      }
-
       const result = await confirmPhoneOtp(otp)
-      if (result.needsRegistration) navigate('/verify-email', { replace: true, state: { registration: true } })
-      else navigate('/', { replace: true })
+      if (result.needsRegistration) {
+        navigate('/verify-email', { replace: true, state: { registration: true } })
+      } else if (result.profile?.onboardingStatus === 'applicant') {
+        navigate('/jobs', { replace: true })
+      } else {
+        navigate('/', { replace: true })
+      }
     } catch (verifyError) {
       const code = verifyError?.code || verifyError?.cause?.code
       const message = errorMessage(verifyError, 'Could not verify OTP. Please try again.')
       if (OTP_INPUT_ERROR_CODES.has(code) || /incorrect otp|otp.*expired|has expired/i.test(message)) {
         setErrors((prev) => ({
           ...prev,
-          mobile: { ...prev.mobile, otp: message, banner: '', retryable: false },
+          mobile: { ...prev.mobile, otp: message, banner: '' },
         }))
         otpRef.current?.focus()
       } else {
         setErrors((prev) => ({
           ...prev,
-          mobile: { ...prev.mobile, otp: '', banner: message, retryable: false },
+          mobile: { ...prev.mobile, otp: '', banner: message },
         }))
       }
     } finally {
@@ -589,8 +507,6 @@ export default function Login() {
                 <InlineError
                   message={activeErrors.banner}
                   onDismiss={dismissError}
-                  onRetry={activeErrors.retryable ? () => submitCredentials() : undefined}
-                  retryDisabled={loading}
                 />
 
                 <button type="submit" disabled={loading} className={`${primaryBtn} w-full`}>
@@ -659,8 +575,6 @@ export default function Login() {
                 <InlineError
                   message={errors.mobile.banner}
                   onDismiss={dismissError}
-                  onRetry={errors.mobile.retryable ? () => (otpSent ? verifyOtp() : requestOtp()) : undefined}
-                  retryDisabled={loading}
                 />
 
                 <button type="submit" disabled={loading} className={`${primaryBtn} w-full`}>

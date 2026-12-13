@@ -37,8 +37,10 @@ export async function callEmployeeApi(path, payload) {
 
 // The callable is hit over HTTP on purpose: it may revoke the current token after
 // changing the Auth email, so the client must not force-refresh or reload the user.
-export async function verifyExistingEmailOtp(otp, email) {
-  const { response, body } = await postAuthorized(`${FUNCTIONS_BASE_URL}/verifyEmailOtp`, { data: { otp, email } })
+export async function verifyExistingEmailOtp({ otp, email, fullName, password }) {
+  const { response, body } = await postAuthorized(`${FUNCTIONS_BASE_URL}/verifyEmailOtp`, {
+    data: { otp, email, fullName, password },
+  })
   if (!response.ok) throw new Error(body.error?.message || body.error || 'Verification failed.')
   return body.result || body.data || body
 }

@@ -7,10 +7,11 @@ import {
   signInWithPhoneNumber,
   signOut,
   updatePassword,
+  updateProfile,
 } from 'firebase/auth'
 import { collection, deleteField, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore'
 import { auth, db } from '../services/firebase'
-import { callExistingFunction } from '../services/employee'
+import { callExistingFunction, verifyExistingEmailOtp } from '../services/employee'
 import { errorMessage } from '../shared/utils/format'
 
 const AuthContext = createContext(null)
@@ -28,6 +29,7 @@ const SERVICE_ERROR_CODES = new Set(['functions/internal', 'functions/unknown', 
 const INVALID_EMPLOYEE_ID_MESSAGE = 'Enter a valid Employee ID (for example, SHR-9855).'
 const BAD_EMPLOYEE_CREDENTIALS_MESSAGE = 'Employee ID or password is incorrect.'
 const EMPLOYEES_ONLY_MESSAGE = 'This portal is available to employees only.'
+const ACCOUNT_DISABLED_MESSAGE = 'This account has been disabled. Contact support.'
 const PROFILE_UNAVAILABLE_MESSAGE = 'Your employee profile is unavailable. Contact support.'
 
 function createAuthError(message, code, cause) {
@@ -50,10 +52,28 @@ function isEmployeeProfile(profile = {}) {
   return true
 }
 
+function isEmployeeActive(profile = {}) {
+  return profile?.isActive !== false
+}
+
 function isRegistrationComplete(profile, firebaseUser) {
-  return Boolean(profile?.email && (profile.fullName || profile.name) && (profile.emailVerified === true || firebaseUser?.emailVerified === true) && (
-    profile.passwordSetAt || firebaseUser?.providerData?.some((provider) => provider.providerId === 'password')
-  ))
+  if (profile?.passwordPendingSetup === true) return false
+  const hasEmail = Boolean(profile?.email)
+  const hasName = Boolean(profile?.fullName || profile?.name)
+  const emailVerified = profile?.emailVerified === true || firebaseUser?.emailVerified === true
+  const hasPassword = Boolean(
+    profile?.passwordSetAt ||
+    profile?.accountSetupComplete === true ||
+    firebaseUser?.providerData?.some((provider) => provider.providerId === 'password')
+  )
+  return Boolean(hasEmail && hasName && emailVerified && hasPassword)
+}
+
+function createTemporaryPassword() {
+  const bytes = new Uint8Array(18)
+  crypto.getRandomValues(bytes)
+  const token = Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0')).join('')
+  return `Tmp#${token}A1`
 }
 
 // Error mappers: turn Firebase errors into user-facing messages
@@ -157,6 +177,7 @@ export function AuthProvider({ children }) {
   const confirmationRef = useRef(null)
   const recaptchaRef = useRef(null)
   const activeLoginSessionRef = useRef(null)
+  const authFlowInFlightRef = useRef(false)
 
   const clearPhoneRecaptcha = useCallback(() => {
     if (recaptchaRef.current) {
@@ -176,13 +197,23 @@ export function AuthProvider({ children }) {
 
   const loadProfile = useCallback(async (firebaseUser) => {
     const snapshot = await getDoc(doc(db, 'users', firebaseUser.uid))
-    if (!snapshot.exists()) throw new Error(PROFILE_UNAVAILABLE_MESSAGE)
+    if (!snapshot.exists()) {
+      if (!snapshot.metadata?.fromCache) {
+        await signOut(auth).catch(() => {})
+      }
+      throw new Error(PROFILE_UNAVAILABLE_MESSAGE)
+    }
     const nextProfile = { uid: firebaseUser.uid, ...snapshot.data() }
     if (!isEmployeeProfile(nextProfile)) {
-      await signOut(auth)
-      throw new Error(EMPLOYEES_ONLY_MESSAGE)
+      await signOut(auth).catch(() => {})
+      throw createAuthError(EMPLOYEES_ONLY_MESSAGE, 'app/employees-only')
+    }
+    if (!isEmployeeActive(nextProfile)) {
+      await signOut(auth).catch(() => {})
+      throw createAuthError(ACCOUNT_DISABLED_MESSAGE, 'app/account-disabled')
     }
     setProfile(nextProfile)
+    setRestoreError('')
     return nextProfile
   }, [])
 
@@ -243,9 +274,10 @@ export function AuthProvider({ children }) {
   }, [])
 
   useEffect(() => onAuthStateChanged(auth, async (firebaseUser) => {
+    setUser(firebaseUser)
+    if (authFlowInFlightRef.current) return
     setLoading(true)
     setRestoreError('')
-    setUser(firebaseUser)
     if (!firebaseUser) {
       setProfile(null)
       setLoading(false)
@@ -266,15 +298,23 @@ export function AuthProvider({ children }) {
     if (!user) return undefined
     return onSnapshot(doc(db, 'users', user.uid), async (snapshot) => {
       if (!snapshot.exists()) {
+        if (authFlowInFlightRef.current || snapshot.metadata?.fromCache) return
         setProfile(null)
         setRestoreError(PROFILE_UNAVAILABLE_MESSAGE)
+        await signOut(auth).catch(() => {})
         return
       }
       const nextProfile = { uid: user.uid, ...snapshot.data() }
       if (!isEmployeeProfile(nextProfile)) {
         setProfile(null)
         setRestoreError(EMPLOYEES_ONLY_MESSAGE)
-        await signOut(auth)
+        await signOut(auth).catch(() => {})
+        return
+      }
+      if (!isEmployeeActive(nextProfile)) {
+        setProfile(null)
+        setRestoreError(ACCOUNT_DISABLED_MESSAGE)
+        await signOut(auth).catch(() => {})
         return
       }
       setProfile(nextProfile)
@@ -284,9 +324,11 @@ export function AuthProvider({ children }) {
 
   const loginWithEmail = useCallback(async (email, password, loginMethod = 'email') => {
     setCredentialLoginPending(true)
+    authFlowInFlightRef.current = true
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim(), password)
       const employeeProfile = await loadProfile(credential.user)
+      setUser(credential.user)
       if (employeeProfile.onboardingStatus !== 'applicant') {
         // Audit storage must not delay or invalidate authentication
         void recordLogin(credential.user, loginMethod, '', employeeProfile).catch(() => {})
@@ -294,42 +336,113 @@ export function AuthProvider({ children }) {
     } catch (error) {
       throw toEmailLoginError(error)
     } finally {
+      authFlowInFlightRef.current = false
       setCredentialLoginPending(false)
     }
   }, [loadProfile, recordLogin])
 
-  const completePasswordRegistration = useCallback(async (name, password) => {
+  const verifyRegistrationEmailOtp = useCallback(async ({ otp, email, fullName = '', password = '' }) => {
+    const firebaseUser = auth.currentUser
+    if (!firebaseUser) throw new Error('Your session has expired. Please verify your phone number again.')
+
+    const trimmedEmail = email.trim().toLowerCase()
+    const trimmedName = fullName.trim()
+    const hasUserName = trimmedName.length >= 2
+    const hasUserPassword = typeof password === 'string' && password.length >= 6
+    const effectiveName = hasUserName ? trimmedName : 'Employee'
+    const effectivePassword = hasUserPassword ? password : createTemporaryPassword()
+
+    setCredentialLoginPending(true)
+    authFlowInFlightRef.current = true
+    try {
+      // Mark setup pending BEFORE verifyEmailOtp writes accountSetupComplete=true
+      // so the realtime users/{uid} listener never transiently flips registrationComplete.
+      await setDoc(doc(db, 'users', firebaseUser.uid), {
+        passwordPendingSetup: true,
+      }, { merge: true }).catch(() => {})
+
+      await verifyExistingEmailOtp({
+        otp: otp.trim(),
+        email: trimmedEmail,
+        fullName: effectiveName,
+        password: effectivePassword,
+      })
+
+      // verifyEmailOtp updates Auth email/password via Admin SDK, which revokes
+      // the prior refresh token. Sign in with the verified credentials so the
+      // client holds a fresh, non-revoked session for Complete Registration.
+      let activeUser = firebaseUser
+      try {
+        const refreshedCredential = await signInWithEmailAndPassword(auth, trimmedEmail, effectivePassword)
+        activeUser = refreshedCredential.user
+        setUser(activeUser)
+      } catch {
+        // Keep current user if immediate re-sign-in fails transiently.
+      }
+
+      if (!hasUserName) {
+        await setDoc(doc(db, 'users', activeUser.uid), {
+          fullName: '',
+          name: '',
+        }, { merge: true }).catch(() => {})
+      }
+
+      await loadProfile(activeUser).catch(() => {})
+      return { usedUserPassword: hasUserPassword }
+    } finally {
+      authFlowInFlightRef.current = false
+      setCredentialLoginPending(false)
+    }
+  }, [loadProfile])
+
+  const completePasswordRegistration = useCallback(async (name, password, { skipPasswordUpdate = false } = {}) => {
     const firebaseUser = auth.currentUser
     if (!firebaseUser) throw new Error('Your session has expired. Please verify your phone number again.')
     const snapshot = await getDoc(doc(db, 'users', firebaseUser.uid))
     const currentProfile = snapshot.exists() ? snapshot.data() : null
     if (!currentProfile || !isEmployeeProfile(currentProfile)) {
-      await signOut(auth)
+      await signOut(auth).catch(() => {})
       throw new Error(EMPLOYEES_ONLY_MESSAGE)
     }
-    if (!currentProfile.email || currentProfile.emailVerified !== true) {
-      throw new Error('Verify your email address before setting a password.')
+    if (!isEmployeeActive(currentProfile)) {
+      await signOut(auth).catch(() => {})
+      throw new Error(ACCOUNT_DISABLED_MESSAGE)
     }
-    try {
-      await updatePassword(firebaseUser, password)
-    } catch (error) {
-      if (error?.code === 'auth/requires-recent-login') {
-        throw new Error('Your session expired. Sign in with your phone again to finish setup.')
+    if (!currentProfile.email || (currentProfile.emailVerified !== true && firebaseUser.emailVerified !== true)) {
+      throw new Error('Verify your email address before completing registration.')
+    }
+    if (!skipPasswordUpdate) {
+      try {
+        await updatePassword(firebaseUser, password)
+      } catch (error) {
+        if (error?.code === 'auth/requires-recent-login' || error?.code === 'auth/user-token-expired') {
+          throw new Error('Your session expired. Sign in with your phone again to finish setup.', { cause: error })
+        }
+        throw new Error(errorMessage(error, 'Could not set your password. Please try again.'), { cause: error })
       }
-      throw new Error(errorMessage(error, 'Could not set your password. Please try again.'))
     }
     const trimmedName = name.trim()
+    if (trimmedName && firebaseUser.displayName !== trimmedName) {
+      await updateProfile(firebaseUser, { displayName: trimmedName }).catch(() => {})
+    }
     await setDoc(doc(db, 'users', firebaseUser.uid), {
       fullName: trimmedName,
       name: trimmedName,
       passwordSetAt: serverTimestamp(),
+      accountSetupComplete: true,
+      passwordPendingSetup: deleteField(),
       updatedAt: serverTimestamp(),
     }, { merge: true })
-    await loadProfile(firebaseUser)
-  }, [loadProfile])
+    const nextProfile = await loadProfile(firebaseUser)
+    if (nextProfile.onboardingStatus !== 'applicant') {
+      void recordLogin(firebaseUser, 'phone_otp', '', nextProfile).catch(() => {})
+    }
+    return nextProfile
+  }, [loadProfile, recordLogin])
 
   const loginWithEmployeeId = useCallback(async (employeeId, password) => {
     setCredentialLoginPending(true)
+    authFlowInFlightRef.current = true
     try {
       const normalizedId = employeeId.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
       if (!/^SHR(?:\d{4}|\d{6})$/.test(normalizedId)) throw new Error(INVALID_EMPLOYEE_ID_MESSAGE)
@@ -341,6 +454,7 @@ export function AuthProvider({ children }) {
       if (!customToken) throw new Error(BAD_EMPLOYEE_CREDENTIALS_MESSAGE)
       const credential = await signInWithCustomToken(auth, customToken)
       const employeeProfile = await loadProfile(credential.user)
+      setUser(credential.user)
       if (employeeProfile.onboardingStatus !== 'applicant') {
         // Audit storage must not delay or invalidate authentication
         void recordLogin(credential.user, 'employee_id', '', employeeProfile).catch(() => {})
@@ -348,6 +462,7 @@ export function AuthProvider({ children }) {
     } catch (error) {
       throw toEmployeeIdLoginError(error)
     } finally {
+      authFlowInFlightRef.current = false
       setCredentialLoginPending(false)
     }
   }, [loadProfile, recordLogin])
@@ -372,43 +487,55 @@ export function AuthProvider({ children }) {
 
   const confirmPhoneOtp = useCallback(async (otp) => {
     if (!confirmationRef.current) throw createAuthError('OTP session expired. Request a new code.', 'auth/session-expired')
-    let credential
+    setCredentialLoginPending(true)
+    authFlowInFlightRef.current = true
     try {
-      credential = await confirmationRef.current.confirm(otp.trim())
-    } catch (error) {
-      if (OTP_EXPIRED_CODES.has(error?.code)) confirmationRef.current = null
-      throw toOtpConfirmError(error)
-    }
-    confirmationRef.current = null
-    clearPhoneRecaptcha()
-
-    const userReference = doc(db, 'users', credential.user.uid)
-    const existing = await getDoc(userReference)
-    const existingData = existing.data()
-    await setDoc(userReference, {
-      uid: credential.user.uid,
-      phoneNumber: credential.user.phoneNumber || '',
-      phoneVerified: true,
-      phoneVerifiedAt: serverTimestamp(),
-      role: existingData?.role || 'worker',
-      ...(!existing.exists() ? { createdAt: serverTimestamp() } : {}),
-    }, { merge: true })
-
-    const nextProfile = await loadProfile(credential.user)
-    try {
-      await recordLogin(credential.user, 'phone_otp', '', nextProfile)
-    } catch (error) {
+      let credential
       try {
-        await signOut(auth)
-      } catch (signOutError) {
-        throw new Error(
-          `Could not save the sign-in record. ${errorMessage(signOutError, 'Your session could not be closed; please sign out manually.')}`,
-          { cause: signOutError },
-        )
+        credential = await confirmationRef.current.confirm(otp.trim())
+      } catch (error) {
+        if (OTP_EXPIRED_CODES.has(error?.code)) confirmationRef.current = null
+        throw toOtpConfirmError(error)
       }
-      throw new Error('Could not save the sign-in record. Please try again.', { cause: error })
+      confirmationRef.current = null
+      clearPhoneRecaptcha()
+
+      const userReference = doc(db, 'users', credential.user.uid)
+      const existing = await getDoc(userReference)
+      try {
+        if (existing.exists()) {
+          await setDoc(userReference, {
+            phoneNumber: credential.user.phoneNumber || '',
+            phoneVerified: true,
+            phoneVerifiedAt: serverTimestamp(),
+          }, { merge: true })
+        } else {
+          await setDoc(userReference, {
+            uid: credential.user.uid,
+            phoneNumber: credential.user.phoneNumber || '',
+            phoneVerified: true,
+            phoneVerifiedAt: serverTimestamp(),
+            role: 'worker',
+            createdAt: serverTimestamp(),
+          })
+        }
+
+        const nextProfile = await loadProfile(credential.user)
+        setUser(credential.user)
+        if (nextProfile.onboardingStatus !== 'applicant') {
+          // Audit storage must not delay or invalidate authentication
+          void recordLogin(credential.user, 'phone_otp', '', nextProfile).catch(() => {})
+        }
+        return { profile: nextProfile, needsRegistration: !isRegistrationComplete(nextProfile, credential.user) }
+      } catch (error) {
+        await signOut(auth).catch(() => {})
+        setProfile(null)
+        throw error
+      }
+    } finally {
+      authFlowInFlightRef.current = false
+      setCredentialLoginPending(false)
     }
-    return { profile: nextProfile, needsRegistration: !isRegistrationComplete(nextProfile, credential.user) }
   }, [clearPhoneRecaptcha, loadProfile, recordLogin])
 
   const resetPhoneOtp = useCallback(() => {
@@ -419,7 +546,17 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     resetPhoneOtp()
     const firebaseUser = auth.currentUser
-    if (firebaseUser) await recordLogout(firebaseUser)
+    if (firebaseUser) {
+      try {
+        await recordLogout(firebaseUser)
+      } catch {
+        // Audit storage must never block sign-out (e.g. restricted history rules or offline).
+        sessionStorage.removeItem(sessionKeyFor(firebaseUser.uid))
+        if (activeLoginSessionRef.current?.uid === firebaseUser.uid) {
+          activeLoginSessionRef.current = null
+        }
+      }
+    }
     await signOut(auth)
   }, [recordLogout, resetPhoneOtp])
 
@@ -438,6 +575,7 @@ export function AuthProvider({ children }) {
     restoreError,
     loginWithEmail,
     loginWithEmployeeId,
+    verifyRegistrationEmailOtp,
     completePasswordRegistration,
     sendPhoneOtp,
     confirmPhoneOtp,
@@ -446,7 +584,7 @@ export function AuthProvider({ children }) {
     refreshProfile,
   }), [
     user, profile, loading, credentialLoginPending, restoreError,
-    loginWithEmail, loginWithEmployeeId, completePasswordRegistration,
+    loginWithEmail, loginWithEmployeeId, verifyRegistrationEmailOtp, completePasswordRegistration,
     sendPhoneOtp, confirmPhoneOtp, resetPhoneOtp, logout, refreshProfile,
   ])
 

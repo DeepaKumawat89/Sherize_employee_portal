@@ -46,8 +46,8 @@ function PublicOnly({ children }) {
   if (credentialLoginPending) return children
   if (loading) return <SplashScreen />
   if (user && profile) {
-    if (profile.onboardingStatus === 'applicant') return <Navigate to="/jobs" replace />
     if (!registrationComplete) return <Navigate to="/verify-email" replace state={REGISTRATION_STATE} />
+    if (profile.onboardingStatus === 'applicant') return <Navigate to="/jobs" replace />
     return <Navigate to="/" replace />
   }
 
