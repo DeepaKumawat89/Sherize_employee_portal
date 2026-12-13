@@ -20,13 +20,13 @@ const EMAIL_REGEX = /^\S+@\S+\.\S+$/
 const OTP_REGEX = /^\d{6}$/
 const RESEND_SECONDS = 30
 
-// Palette: bg #FAF7F2, text #242424, muted #8B8580, border #E5DED5
+// Palette: bg #FAF7F2, panel #FFF5ED -> #FFEFE2, accent #F26A21, heading #122347, muted #5B687E, border #E5DED5
 const inputClass =
   'min-h-12 w-full min-w-0 rounded-xl border border-[#E5DED5] bg-white px-4 text-base text-[#242424] outline-none placeholder:text-[#8B8580] focus:border-[#8B8580] disabled:cursor-not-allowed disabled:opacity-70 sm:text-sm'
 const primaryButton =
-  'inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#242424] px-6 text-sm font-semibold text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60'
+  'inline-flex min-h-12 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#242424] px-6 text-sm font-semibold text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60'
 const secondaryButton =
-  'inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[#E5DED5] bg-white px-6 text-sm font-semibold text-[#242424] transition hover:bg-[#FAF7F2] disabled:cursor-not-allowed disabled:opacity-50'
+  'inline-flex min-h-12 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#E5DED5] bg-white px-6 text-sm font-semibold text-[#242424] transition hover:bg-[#FAF7F2] disabled:cursor-not-allowed disabled:opacity-50'
 const labelClass = 'mb-2 block text-sm font-semibold text-[#242424]'
 
 const PASSWORD_RULES = [
@@ -43,6 +43,152 @@ const isValidEmail = (value) => EMAIL_REGEX.test(value.trim())
 
 const BusyIcon = ({ loading, Icon }) =>
   loading ? <LoaderCircle className="animate-spin" size={18} aria-hidden="true" /> : <Icon size={18} aria-hidden="true" />
+
+const RegistrationIllustration = memo(function RegistrationIllustration() {
+  return (
+    <svg
+      viewBox="0 0 320 265"
+      className="mx-auto mt-5 block w-full max-w-[190px] sm:mt-8 sm:max-w-[260px] lg:mt-10 lg:max-w-[300px]"
+      aria-hidden="true"
+    >
+      {/* Ground shadow */}
+      <ellipse cx="164" cy="242" rx="112" ry="12" fill="#F2D9C2" opacity="0.65" />
+
+      {/* Left botanical leaves */}
+      <path
+        d="M84 222 C44 218, 26 196, 22 174 C52 170, 76 186, 86 218 Z"
+        fill="#FCE0C8"
+      />
+      <path
+        d="M90 218 C52 198, 42 158, 46 124 C74 140, 88 174, 92 214 Z"
+        fill="#F9D2B3"
+      />
+
+      {/* Right botanical leaves */}
+      <path
+        d="M226 174 C232 134, 256 96, 286 78 C294 114, 276 152, 234 176 Z"
+        fill="#F9D2B3"
+      />
+      <path
+        d="M234 190 C258 164, 288 152, 304 152 C296 176, 274 194, 236 194 Z"
+        fill="#FCE0C8"
+      />
+
+      {/* Tilted clipboard */}
+      <g transform="rotate(-6 154 132)">
+        {/* Clipboard body */}
+        <rect
+          x="74"
+          y="36"
+          width="160"
+          height="198"
+          rx="18"
+          fill="#FFFFFF"
+          stroke="#F26C21"
+          strokeWidth="7"
+        />
+
+        {/* Clipboard top clip */}
+        <path
+          d="M137 22 C137 14, 145 10, 154 10 C163 10, 171 14, 171 22 L175 28 L133 28 Z"
+          fill="#4A5C7C"
+        />
+        <rect x="115" y="23" width="78" height="22" rx="8" fill="#5A6D8E" />
+        <circle cx="154" cy="21" r="2.8" fill="#FFFFFF" opacity="0.7" />
+
+        {/* Profile avatar circle */}
+        <circle cx="154" cy="92" r="31" fill="#ECF1F7" />
+        <clipPath id="verify-avatar-clip">
+          <circle cx="154" cy="92" r="31" />
+        </clipPath>
+        <g clipPath="url(#verify-avatar-clip)">
+          {/* Shoulders / shirt */}
+          <path
+            d="M124 126 C126 108, 140 102, 154 102 C168 102, 182 108, 184 126 Z"
+            fill="#3B82DC"
+          />
+          {/* Neck */}
+          <rect x="148" y="94" width="12" height="12" rx="5" fill="#D9B7AB" />
+          {/* Head */}
+          <ellipse cx="154" cy="83" rx="12.5" ry="14.5" fill="#E3C4B8" />
+          {/* Hair */}
+          <path
+            d="M141 82 C140 70, 147 65, 155 65 C164 65, 169 72, 167 82 C164 76, 159 74, 152 75 C147 76, 143 78, 141 82 Z"
+            fill="#172A4E"
+          />
+        </g>
+
+        {/* Checklist rows */}
+        <path
+          d="M100 148 L106 154 L117 142"
+          fill="none"
+          stroke="#F26C21"
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <rect x="128" y="145" width="76" height="7.5" rx="3.75" fill="#D9E0E8" />
+
+        <path
+          d="M100 172 L106 178 L117 166"
+          fill="none"
+          stroke="#F26C21"
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <rect x="128" y="169" width="60" height="7.5" rx="3.75" fill="#D9E0E8" />
+
+        <path
+          d="M100 196 L106 202 L117 190"
+          fill="none"
+          stroke="#F26C21"
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <rect x="128" y="193" width="70" height="7.5" rx="3.75" fill="#D9E0E8" />
+      </g>
+
+      {/* Orange verification shield */}
+      <g transform="translate(192 126)">
+        <path
+          d="M44 4 L82 18 C83 54, 71 81, 44 96 C17 81, 5 54, 6 18 Z"
+          fill="#F26A1B"
+        />
+        <path
+          d="M44 4 L44 96 C17 81, 5 54, 6 18 Z"
+          fill="#FF832B"
+        />
+        <path
+          d="M27 49 L40 62 L63 36"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="8.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+    </svg>
+  )
+})
+
+const RegistrationShowcase = memo(function RegistrationShowcase({ isChangeEmail }) {
+  return (
+    <aside className="rounded-[24px] border border-[#F5E3D4] bg-gradient-to-b from-[#FFF7F0] to-[#FFF0E4] p-5 sm:rounded-[28px] sm:p-8 lg:p-10">
+      <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F26A21]">
+        {isChangeEmail ? 'Email update' : 'Employee registration'}
+      </p>
+      <h1 className="mt-2.5 text-2xl font-black leading-[1.12] tracking-tight text-[#122347] sm:mt-3 sm:text-[32px] lg:text-[34px]">
+        {isChangeEmail ? 'Verify your new email address' : 'Complete your employee account'}
+      </h1>
+      <p className="mt-3 max-w-md text-sm leading-6 text-[#5B687E] sm:mt-3.5">
+        Enter your details, verify your email with the 6-digit OTP, and complete your registration to access your workspace.
+      </p>
+      <RegistrationIllustration />
+    </aside>
+  )
+})
 
 const Field = memo(function Field({
   label,
@@ -253,21 +399,11 @@ export default function VerifyEmail() {
   const passwordType = showPasswords ? 'text' : 'password'
 
   return (
-    <main className="min-h-dvh overflow-x-hidden bg-[#FAF7F2] px-4 py-6 sm:px-8 sm:py-10">
-      <div className="mx-auto w-full max-w-2xl">
-        <header className="border-b border-[#E5DED5] pb-5 sm:pb-6">
-          <p className="text-xs font-bold uppercase tracking-[.18em] text-[#8B8580]">
-            {isChangeEmail ? 'Email update' : 'Employee registration'}
-          </p>
-          <h1 className="mt-2 text-2xl font-black tracking-tight text-[#242424] sm:text-3xl">
-            {isChangeEmail ? 'Verify your new email address' : 'Complete your employee account'}
-          </h1>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-[#756F69]">
-            Enter your details, verify your email with the 6-digit OTP, and complete your registration to open your workspace.
-          </p>
-        </header>
+    <main className="min-h-dvh overflow-x-hidden bg-[#FAF7F2] px-4 py-5 sm:px-6 sm:py-8 lg:flex lg:items-center lg:px-8 lg:py-10">
+      <div className="mx-auto grid w-full max-w-2xl grid-cols-1 items-center gap-6 sm:gap-8 lg:max-w-5xl lg:grid-cols-[0.9fr_1.1fr] lg:gap-12">
+        <RegistrationShowcase isChangeEmail={isChangeEmail} />
 
-        <form onSubmit={completeRegistration} noValidate className="pt-5 sm:pt-6">
+        <form onSubmit={completeRegistration} noValidate className="min-w-0">
           {error && (
             <div role="alert" className="mb-5 rounded-xl border border-[#E5C9C2] bg-[#FBF1EE] px-4 py-3 text-sm text-[#8A3B2E]">
               {error}
